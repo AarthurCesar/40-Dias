@@ -1,0 +1,16 @@
+{
+  "name": "Uma Vida com Propósito — 40 Dias",
+  "short_name": "40 Dias",
+  "description": "Companheiro diário para a jornada de 40 dias do livro Uma Vida com Propósito, de Rick Warren.",
+  "lang": "pt-BR",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f5fb",
+  "theme_color": "#4a3f8f",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#4a3f8f">
+  <title>Uma Vida com Propósito — 40 Dias</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <style>
+    :root {
+      --roxo: #4a3f8f;
+      --roxo-escuro: #37306b;
+      --roxo-claro: #ece9fb;
+      --dourado: #c9a227;
+      --verde: #2e8b57;
+      --fundo: #f6f5fb;
+      --card: #ffffff;
+      --texto: #2b2b33;
+      --texto-suave: #6b6b78;
+      --borda: #e4e2f0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      font-family: Georgia, 'Times New Roman', serif;
+      background: var(--fundo);
+      color: var(--texto);
+      min-height: 100vh;
+      padding-bottom: 40px;
+    }
+    button { font-family: inherit; cursor: pointer; }
+    textarea, input { font-family: inherit; }
+
+    /* ===== Cabeçalho ===== */
+    header {
+      background: linear-gradient(150deg, var(--roxo-escuro), var(--roxo));
+      color: #fff;
+      padding: calc(env(safe-area-inset-top, 0px) + 20px) 20px 22px;
+      border-radius: 0 0 22px 22px;
+      box-shadow: 0 4px 16px rgba(74, 63, 143, .25);
+    }
+    header h1 { font-size: 1.25rem; font-weight: normal; letter-spacing: .3px; }
+    header .subtitulo { font-size: .85rem; opacity: .8; margin-top: 3px; font-style: italic; }
+
+    .progresso { margin-top: 16px; }
+    .progresso-info { display: flex; justify-content: space-between; font-size: .8rem; opacity: .9; margin-bottom: 6px; }
+    .progresso-barra { background: rgba(255,255,255,.25); border-radius: 99px; height: 10px; overflow: hidden; }
+    .progresso-preenchido { background: var(--dourado); height: 100%; border-radius: 99px; transition: width .4s ease; }
+
+    main { max-width: 640px; margin: 0 auto; padding: 16px; }
+
+    /* ===== Lista de dias ===== */
+    .secao-titulo {
+      font-size: .78rem; text-transform: uppercase; letter-spacing: 1px;
+      color: var(--roxo); margin: 22px 4px 10px; font-weight: bold;
+      font-family: system-ui, sans-serif;
+    }
+    .dia-item {
+      display: flex; align-items: center; gap: 12px;
+      background: var(--card); border: 1px solid var(--borda);
+      border-radius: 14px; padding: 13px 14px; margin-bottom: 8px;
+      width: 100%; text-align: left; font-size: 1rem;
+      transition: transform .1s ease;
+    }
+    .dia-item:active { transform: scale(.98); }
+    .dia-numero {
+      flex-shrink: 0; width: 40px; height: 40px; border-radius: 50%;
+      background: var(--roxo-claro); color: var(--roxo);
+      display: flex; align-items: center; justify-content: center;
+      font-weight: bold; font-family: system-ui, sans-serif; font-size: .9rem;
+    }
+    .dia-item.concluido .dia-numero { background: var(--verde); color: #fff; }
+    .dia-info { flex: 1; min-width: 0; }
+    .dia-info .titulo { display: block; }
+    .dia-item.concluido .titulo { color: var(--texto-suave); }
+    .dia-info .etiquetas { font-size: .72rem; color: var(--texto-suave); font-family: system-ui, sans-serif; margin-top: 2px; }
+    .dia-check { flex-shrink: 0; font-size: 1.2rem; color: var(--verde); }
+
+    /* ===== Tela do dia ===== */
+    .voltar {
+      background: none; border: none; color: #fff; font-size: .95rem;
+      font-family: system-ui, sans-serif; padding: 0 0 10px; display: flex; align-items: center; gap: 6px;
+    }
+    .dia-header-titulo { font-size: 1.35rem; font-weight: normal; }
+    .dia-header-secao { font-size: .75rem; text-transform: uppercase; letter-spacing: 1px; opacity: .85; margin-bottom: 6px; font-family: system-ui, sans-serif; }
+
+    .bloco {
+      background: var(--card); border: 1px solid var(--borda);
+      border-radius: 16px; padding: 18px; margin-bottom: 14px;
+    }
+    .bloco-rotulo {
+      font-size: .72rem; text-transform: uppercase; letter-spacing: 1.2px;
+      color: var(--roxo); font-weight: bold; font-family: system-ui, sans-serif;
+      display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
+    }
+    .bloco-texto { line-height: 1.6; white-space: pre-wrap; }
+    .bloco-vazio { color: var(--texto-suave); font-style: italic; font-size: .9rem; line-height: 1.5; }
+    .versiculo-texto { font-style: italic; line-height: 1.7; }
+    .versiculo-ref { display: block; margin-top: 10px; text-align: right; color: var(--roxo); font-size: .9rem; font-family: system-ui, sans-serif; }
+
+    textarea.anotacao {
+      width: 100%; min-height: 130px; border: 1px solid var(--borda);
+      border-radius: 12px; padding: 12px; font-size: 1rem; line-height: 1.55;
+      resize: vertical; background: #fffdf5; color: var(--texto);
+    }
+    textarea.anotacao:focus { outline: 2px solid var(--roxo); border-color: transparent; }
+    .salvo-aviso { font-size: .75rem; color: var(--verde); font-family: system-ui, sans-serif; margin-top: 6px; min-height: 1em; }
+
+    .btn-concluir {
+      width: 100%; padding: 16px; border: none; border-radius: 14px;
+      font-size: 1.05rem; font-family: system-ui, sans-serif; font-weight: 600;
+      background: var(--roxo); color: #fff; margin-top: 4px;
+      box-shadow: 0 3px 10px rgba(74, 63, 143, .3);
+    }
+    .btn-concluir.feito { background: var(--verde); box-shadow: 0 3px 10px rgba(46, 139, 87, .3); }
+
+    .nav-dias { display: flex; justify-content: space-between; margin-top: 16px; gap: 10px; }
+    .nav-dias button {
+      background: var(--card); border: 1px solid var(--borda); border-radius: 12px;
+      padding: 10px 16px; font-size: .9rem; font-family: system-ui, sans-serif; color: var(--roxo);
+    }
+    .nav-dias button:disabled { opacity: .35; }
+
+    /* ===== Edição ===== */
+    .btn-editar {
+      background: none; border: none; margin-left: auto; font-size: 1rem;
+      color: var(--texto-suave); padding: 2px 6px;
+    }
+    .campo-editar { width: 100%; border: 1px solid var(--roxo); border-radius: 10px; padding: 10px; font-size: .95rem; line-height: 1.5; min-height: 80px; resize: vertical; }
+    .campo-editar.linha-unica { min-height: auto; height: 42px; resize: none; }
+    .editar-acoes { display: flex; gap: 8px; margin-top: 10px; }
+    .editar-acoes button {
+      flex: 1; padding: 10px; border-radius: 10px; border: none;
+      font-family: system-ui, sans-serif; font-size: .9rem;
+    }
+    .btn-salvar { background: var(--roxo); color: #fff; }
+    .btn-cancelar { background: var(--roxo-claro); color: var(--roxo); }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script src="days.js"></script>
+  <script src="app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js');
+    }
+  </script>
+</body>
+</html>
