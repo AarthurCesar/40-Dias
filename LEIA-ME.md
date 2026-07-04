@@ -50,38 +50,61 @@ Um PWA precisa estar num endereço **https** para ser instalado. O jeito mais f�
 2. Em *Settings → Pages*, ative o GitHub Pages na branch principal
 3. Abra o link gerado no Chrome do celular e instale como acima
 
-## 💑 Modo casal (ver as respostas um do outro)
+## 🔐 Login com Google e 💑 Modo casal
 
-O app tem um modo casal: cada um responde no seu celular e a resposta do outro aparece logo abaixo da sua, na pergunta de cada dia. A sincronização usa o **Firebase** (serviço gratuito do Google — o plano usado não pede cartão de crédito).
+O app usa **login com Google** (Firebase Authentication, gratuito): as respostas e o progresso ficam salvos na conta de cada pessoa e aparecem em qualquer aparelho — celular, PC, tablet. No **modo casal**, a resposta de um aparece no app do outro, logo abaixo da pergunta de cada dia.
 
-### Configuração (uma única vez, feita por um dos dois)
+### Configuração no Firebase (uma única vez, pelo dono do projeto)
 
-1. Acesse https://console.firebase.google.com e entre com sua conta Google
-2. Clique em **Criar projeto** (ou "Adicionar projeto"), dê um nome (ex.: `quarenta-dias`), pode **desativar o Google Analytics**, e conclua
-3. No menu lateral, abra **Criação → Realtime Database** e clique em **Criar banco de dados**
-   - Local: pode deixar o padrão (Estados Unidos)
-   - Regras de segurança: escolha **Iniciar no modo de teste**
-4. Abra a aba **Regras**, apague o que estiver lá, cole o texto abaixo e clique em **Publicar** (isso evita que o banco trave após 30 dias):
+1. Acesse https://console.firebase.google.com e abra o seu projeto
+2. **Ativar login Google**: menu **Criação → Authentication** → **Começar** → aba **Sign-in method** → **Google** → Ativar → Salvar
+3. **Realtime Database**: menu **Criação → Realtime Database** → Criar banco de dados (se ainda não existir)
+4. Na aba **Regras** do Realtime Database, cole o texto abaixo e clique em **Publicar**:
 
 ```json
 {
   "rules": {
+    "usuarios": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
     "casais": {
-      "$codigo": { ".read": true, ".write": true }
+      "$codigo": {
+        ".read": "auth != null && !data.child('removidos').child(auth.uid).exists()",
+        "dono": {
+          ".write": "auth != null && (!data.exists() || data.val() === auth.uid) && !root.child('casais').child($codigo).child('removidos').child(auth.uid).exists()"
+        },
+        "removidos": {
+          "$removido": {
+            ".write": "auth != null && root.child('casais').child($codigo).child('dono').val() === auth.uid"
+          }
+        },
+        "pessoas": {
+          "$pessoa": {
+            ".write": "auth != null && !root.child('casais').child($codigo).child('removidos').child(auth.uid).exists() && (auth.uid === $pessoa || $pessoa.beginsWith('p_') || root.child('casais').child($codigo).child('dono').val() === auth.uid)"
+          }
+        }
+      }
     }
   }
 }
 ```
 
-5. Volte na aba **Dados** e copie o endereço que aparece no topo (algo como `https://quarenta-dias-default-rtdb.firebaseio.com`)
+Essas regras garantem: cada pessoa só escreve nas próprias respostas; as respostas da conta só são lidas pelo dono da conta; o conteúdo do grupo só é visto por quem está logado e tem o código; quem criou o código é o "dono" do grupo e pode **remover pessoas** (a pessoa removida perde o acesso na hora, mas as anotações da conta dela não são apagadas).
 
-### No app
+5. **Registrar o app web** (gera as chaves do arquivo `firebase-config.js`): ⚙️ **Configurações do projeto → Seus apps →** ícone **`</>`** → registrar. Cole os valores no arquivo [firebase-config.js](firebase-config.js)
+6. **Domínios autorizados**: em **Authentication → Settings → Domínios autorizados**, adicione o domínio onde o site está publicado (ex.: `seu-app.vercel.app`). `localhost` já vem liberado para testes
 
-1. **Quem criou o banco**: toque em 💑 → digite seu nome → cole o endereço do banco → **Criar código do casal** → toque em **Copiar** e envie o código para a outra pessoa (WhatsApp)
-2. **A outra pessoa**: toque em 💑 → digite o nome → cole o código em **"Já tenho um código"** → **Conectar**
-3. Pronto! As respostas e o progresso passam a aparecer nos dois celulares
+### Como usar
 
-O código do casal é a "chave" de vocês: quem tiver o código consegue ler as respostas, então só compartilhem entre si. As anotações também ficam sempre salvas no próprio celular — sem internet, o app continua funcionando e sincroniza depois.
+1. Cada um abre o site e toca em **Entrar com Google** (cada pessoa com a própria conta!)
+2. **Um dos dois**: toca em 💑 → **Criar código do casal** → **Copiar** → envia para a outra pessoa
+3. **A outra pessoa**: 💑 → cola o código em **"Já tenho um código"** → **Conectar**
+4. Pronto — para sempre, em qualquer aparelho: basta entrar com a conta Google que tudo volta (respostas, progresso e o casal)
+
+O código do casal é a "chave" de vocês: quem tiver o código e estiver logado consegue ler as respostas do casal, então só compartilhem entre si. Sem internet o app continua funcionando com o que está salvo no aparelho e sincroniza quando a conexão voltar.
 
 ## Arquivos do projeto
 

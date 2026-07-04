@@ -1,9 +1,13 @@
-// ===== Estado (salvo no localStorage do celular) =====
+// ===== Firebase: login com Google + banco na nuvem =====
+firebase.initializeApp(FIREBASE_CONFIG);
+const auth = firebase.auth();
+const DB = FIREBASE_CONFIG.databaseURL;
+let usuario = null;     // usuário logado (conta Google)
+let autenticou = false; // o Firebase já respondeu se há alguém logado?
+
+// ===== Estado local (cache do aparelho; a conta na nuvem é a fonte principal) =====
 const CHAVE = "uvcp-40dias";
 const CASAL_CHAVE = "uvcp-casal";
-// A sincronização usa o Firebase Realtime Database via REST.
-// O "código do casal" é a URL do banco + um caminho aleatório secreto,
-// ex.: https://meu-projeto-default-rtdb.firebaseio.com/casais/ab12cd34
 
 function carregarJSON(chave, padrao) {
   try {
@@ -13,11 +17,13 @@ function carregarJSON(chave, padrao) {
   }
 }
 const estado = carregarJSON(CHAVE, { dias: {} });
-// Modo casal: nome = quem sou eu, codigo = "cofre" compartilhado no kvdb.io,
-// cache = últimas respostas vistas das outras pessoas (para funcionar offline)
 const casal = carregarJSON(CASAL_CHAVE, { nome: "", codigo: "", cache: {} });
-// Descarta códigos de versões antigas do app (que não eram uma URL completa)
-if (casal.codigo && !/^https:\/\//.test(casal.codigo)) {
+
+// Migração de versões antigas: o código era uma URL completa; agora é só a parte final
+if (casal.codigo && casal.codigo.includes("/casais/")) {
+  casal.codigo = casal.codigo.split("/casais/")[1].replace(/\/+$/, "");
+  casal.cache = {};
+} else if (casal.codigo && /^https:/.test(casal.codigo)) {
   casal.codigo = "";
   casal.cache = {};
 }
@@ -25,15 +31,16 @@ if (casal.codigo && !/^https:\/\//.test(casal.codigo)) {
 function salvarEstado() { localStorage.setItem(CHAVE, JSON.stringify(estado)); }
 function salvarCasal() { localStorage.setItem(CASAL_CHAVE, JSON.stringify(casal)); }
 
-// Dados de um dia = padrão do days.js + o que o usuário preencheu/editou no app
+// Dados de um dia = padrão do days.js + o que o usuário preencheu/editou
 function dadosDoDia(num) {
   const padrao = DAYS.find(d => d.dia === num);
   const salvo = estado.dias[num] || {};
   return { ...padrao, ...salvo };
 }
 function atualizarDia(num, mudancas) {
-  estado.dias[num] = { ...(estado.dias[num] || {}), ...mudancas };
+  estado.dias[num] = { ...(estado.dias[num] || {}), ...mudancas, t: Date.now() };
   salvarEstado();
+  agendarEnvioNuvem();
 }
 
 const app = document.getElementById("app");
@@ -44,55 +51,174 @@ function esc(t) {
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-// ===== Sincronização do modo casal =====
-// Identificador simples e seguro para a chave da pessoa (só letras e números)
-function chavePessoa(nome) {
-  const limpo = nome.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/g, "");
-  return "p_" + (limpo || "pessoa");
+// ===== Conversa com o banco (REST autenticado) =====
+async function nuvem(metodo, caminho, dados) {
+  if (!usuario) throw new Error("sem login");
+  const token = await usuario.getIdToken();
+  const opts = { method: metodo };
+  if (dados !== undefined) opts.body = JSON.stringify(dados);
+  const r = await fetch(`${DB}/${caminho}.json?auth=${token}`, opts);
+  if (!r.ok) {
+    const erro = new Error(`${metodo} ${caminho} -> ${r.status}`);
+    erro.status = r.status;
+    throw erro;
+  }
+  return r.json();
 }
 
-// Envia minhas respostas e dias concluídos para o cofre do casal
-async function empurrarMinhasRespostas() {
-  if (!casal.codigo || !casal.nome) return false;
-  const dias = {};
-  for (const k in estado.dias) {
-    const x = estado.dias[k];
-    if (x && (x.anotacao || x.concluido)) dias[k] = { a: x.anotacao || "", c: !!x.concluido };
+function meuNome() {
+  if (!usuario) return "";
+  return (usuario.displayName || "Você").trim().split(/\s+/)[0];
+}
+
+// O Firebase devolve objetos com chaves numéricas como listas com buracos;
+// isso aqui volta tudo para objeto e descarta entradas vazias
+function normalizarDias(d) {
+  const o = {};
+  if (d) for (const k in d) if (d[k]) o[k] = d[k];
+  return o;
+}
+// Junta os dias da nuvem com os do aparelho: em empate, vale o editado por último
+function mesclarDias(daNuvem, doLocal) {
+  const res = normalizarDias(daNuvem);
+  const loc = normalizarDias(doLocal);
+  for (const k in loc) {
+    if (!res[k] || (loc[k].t || 0) >= (res[k].t || 0)) res[k] = loc[k];
   }
+  return res;
+}
+
+let timerNuvem;
+function agendarEnvioNuvem() {
+  clearTimeout(timerNuvem);
+  timerNuvem = setTimeout(enviarParaNuvem, 800);
+}
+
+// Grava tudo na minha conta e, se houver casal, espelha minhas respostas lá
+async function enviarParaNuvem() {
+  if (!usuario) return false;
   try {
-    const r = await fetch(`${casal.codigo}/pessoas/${chavePessoa(casal.nome)}.json`, {
-      method: "PUT",
-      body: JSON.stringify({ nome: casal.nome, dias })
+    await nuvem("PUT", `usuarios/${usuario.uid}`, {
+      nome: meuNome(),
+      foto: usuario.photoURL || "",
+      codigo: casal.codigo || "",
+      dias: estado.dias
     });
-    return r.ok;
-  } catch {
-    return false;
-  }
-}
-
-// Busca as respostas das outras pessoas do cofre (uma requisição só)
-async function puxarRespostas() {
-  if (!casal.codigo) return false;
-  try {
-    const r = await fetch(`${casal.codigo}/pessoas.json`);
-    if (!r.ok) return false;
-    const pessoas = (await r.json()) || {};
-    const novoCache = {};
-    for (const ch in pessoas) {
-      if (casal.nome && ch === chavePessoa(casal.nome)) continue;
-      const dados = pessoas[ch];
-      if (dados && dados.nome) novoCache[dados.nome] = dados.dias || {};
+    if (casal.codigo) {
+      const dias = {};
+      for (const k in estado.dias) {
+        const x = estado.dias[k];
+        if (x && (x.anotacao || x.concluido)) dias[k] = { a: x.anotacao || "", c: !!x.concluido, t: x.t || 0 };
+      }
+      await nuvem("PUT", `casais/${casal.codigo}/pessoas/${usuario.uid}`, {
+        nome: meuNome(),
+        foto: usuario.photoURL || "",
+        dias
+      });
     }
-    casal.cache = novoCache;
-    salvarCasal();
     return true;
   } catch {
     return false;
   }
 }
 
-// ===== Roteamento simples por hash (#/ = lista, #/dia/5 = dia 5, #/casal) =====
+// Busca as respostas das outras pessoas do casal
+async function puxarRespostas() {
+  if (!casal.codigo || !usuario) return false;
+  try {
+    const grupo = (await nuvem("GET", `casais/${casal.codigo}`)) || {};
+    const pessoas = grupo.pessoas || {};
+    const novoCache = {};
+    for (const ch in pessoas) {
+      if (ch === usuario.uid) continue;
+      const d = pessoas[ch];
+      if (d && d.nome) novoCache[d.nome] = { foto: d.foto || "", dias: normalizarDias(d.dias), uid: ch };
+    }
+    casal.cache = novoCache;
+    casal.dono = grupo.dono || "";
+    // Grupos criados antes desta versão não têm dono: o primeiro a abrir assume
+    if (!casal.dono) {
+      try {
+        await nuvem("PUT", `casais/${casal.codigo}/dono`, usuario.uid);
+        casal.dono = usuario.uid;
+      } catch {}
+    }
+    salvarCasal();
+    return true;
+  } catch (e) {
+    // Acesso negado = fui removido do grupo: desconecta este aparelho
+    if (e && (e.status === 401 || e.status === 403)) {
+      casal.codigo = "";
+      casal.cache = {};
+      casal.dono = "";
+      salvarCasal();
+      enviarParaNuvem();
+      rota();
+    }
+    return false;
+  }
+}
+
+// Identificador usado pela versão antiga do app (sem login) — só para limpeza
+function chavePessoa(nome) {
+  const limpo = nome.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/g, "");
+  return "p_" + (limpo || "pessoa");
+}
+
+// Ao entrar na conta: junta o que está na nuvem com o que está no aparelho
+async function aoEntrar() {
+  try {
+    const meu = await nuvem("GET", `usuarios/${usuario.uid}`);
+    if (meu) {
+      estado.dias = mesclarDias(meu.dias, estado.dias);
+      salvarEstado();
+      if (!casal.codigo && meu.codigo) casal.codigo = meu.codigo; // restaura o casal num aparelho novo
+    }
+  } catch {}
+  // Limpeza da versão antiga: apaga o registro por nome (ex.: p_arthur) do casal
+  if (casal.codigo && casal.nome) {
+    try { await nuvem("DELETE", `casais/${casal.codigo}/pessoas/${chavePessoa(casal.nome)}`); } catch {}
+    casal.nome = "";
+  }
+  salvarCasal();
+  enviarParaNuvem();
+}
+
+// ===== Login =====
+auth.onAuthStateChanged(async (u) => {
+  usuario = u;
+  autenticou = true;
+  if (u) await aoEntrar();
+  rota();
+});
+
+async function entrarComGoogle() {
+  const provider = new firebase.auth.GoogleAuthProvider();
+  const btn = document.getElementById("btn-google");
+  if (btn) { btn.disabled = true; btn.textContent = "Abrindo o Google…"; }
+  try {
+    await auth.signInWithPopup(provider);
+  } catch (e) {
+    const codigo = e && e.code;
+    if (codigo === "auth/popup-blocked") {
+      try { await auth.signInWithRedirect(provider); return; } catch {}
+    }
+    if (btn) { btn.disabled = false; btn.textContent = "Entrar com Google"; }
+    if (codigo !== "auth/popup-closed-by-user" && codigo !== "auth/cancelled-popup-request") {
+      alert("Não consegui entrar: " + (e && e.message ? e.message : "erro desconhecido"));
+    }
+  }
+}
+
+function sairDaConta() {
+  if (!confirm("Sair da conta neste aparelho? Suas respostas continuam salvas na sua conta Google.")) return;
+  auth.signOut();
+}
+
+// ===== Roteamento (#/ = lista, #/dia/5 = dia 5, #/casal = casal e conta) =====
 function rota() {
+  if (!autenticou) return telaCarregando();
+  if (!usuario) return telaLogin();
   if (location.hash === "#/casal") return telaCasal();
   const m = location.hash.match(/^#\/dia\/(\d+)$/);
   if (m) {
@@ -103,11 +229,41 @@ function rota() {
 }
 window.addEventListener("hashchange", rota);
 
+// ===== Telas de abertura =====
+function telaCarregando() {
+  app.innerHTML = `
+    <header>
+      <h1>Uma Vida com Propósito</h1>
+      <div class="subtitulo">Jornada de 40 dias · Rick Warren</div>
+    </header>
+    <div class="tela-carregando">Carregando…</div>`;
+}
+
+function telaLogin() {
+  app.innerHTML = `
+    <header>
+      <h1>Uma Vida com Propósito</h1>
+      <div class="subtitulo">Jornada de 40 dias · Rick Warren</div>
+    </header>
+    <main>
+      <div class="bloco tela-login">
+        <div class="emblema">📖</div>
+        <p>Entre com sua conta Google para suas respostas ficarem salvas com você — no celular, no computador, onde for. E, no modo casal, para lerem juntos e verem as respostas um do outro. ❤️</p>
+        <button class="btn-google" id="btn-google" onclick="entrarComGoogle()">
+          <svg width="20" height="20" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.5 5.4 2.5 13.2l7.8 6.1C12.2 13.4 17.6 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z"/><path fill="#FBBC05" d="M10.3 28.7c-.5-1.5-.8-3-.8-4.7s.3-3.2.8-4.7l-7.8-6.1C.9 16.5 0 20.1 0 24s.9 7.5 2.5 10.8l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.2 0 11.4-2 15.4-5.6l-7.5-5.8c-2.1 1.4-4.8 2.2-7.9 2.2-6.4 0-11.8-3.9-13.7-9.5l-7.8 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
+          Entrar com Google
+        </button>
+        <div class="bloco-vazio" style="margin-top:16px">Só você (e quem você conectar no modo casal) vê suas anotações.</div>
+      </div>
+    </main>`;
+}
+
 // ===== Tela: lista dos 40 dias =====
 function htmlProgressoParceiros() {
   let html = "";
   for (const n of Object.keys(casal.cache || {})) {
-    const feitos = Object.values(casal.cache[n] || {}).filter(x => x && x.c).length;
+    const dias = (casal.cache[n] && casal.cache[n].dias) || {};
+    const feitos = Object.values(dias).filter(x => x && x.c).length;
     html += `<div class="progresso-info" style="margin-top:5px"><span>❤️ ${esc(n)}: ${feitos} de 40 dias</span></div>`;
   }
   return html;
@@ -145,11 +301,11 @@ function telaLista() {
           <h1>Uma Vida com Propósito</h1>
           <div class="subtitulo">Jornada de 40 dias · Rick Warren</div>
         </div>
-        <button class="btn-casal-header" title="Modo casal" onclick="location.hash='#/casal'">💑</button>
+        <button class="btn-casal-header" title="Casal e conta" onclick="location.hash='#/casal'">💑</button>
       </div>
       <div class="progresso">
         <div class="progresso-info">
-          <span>${casal.nome ? esc(casal.nome) + ": " : ""}${concluidos} de 40 dias concluídos</span>
+          <span>${esc(meuNome())}: ${concluidos} de 40 dias concluídos</span>
           <span>${pct}%</span>
         </div>
         <div class="progresso-barra"><div class="progresso-preenchido" style="width:${pct}%"></div></div>
@@ -181,7 +337,8 @@ function htmlParceiro(num) {
     </div>`;
   }
   return nomes.map(n => {
-    const resp = (casal.cache[n] || {})[num];
+    const dias = (casal.cache[n] && casal.cache[n].dias) || {};
+    const resp = dias[num];
     return `<div class="resposta-parceira">
       <div class="parceira-nome">❤️ Resposta de ${esc(n)}</div>
       ${resp && resp.a
@@ -215,9 +372,12 @@ function telaDia(num) {
   const blocoPergunta = bloco("pergunta", "Uma pergunta para meditar", "🤔",
     (dia.pergunta ? `<div class="bloco-texto">${esc(dia.pergunta)}</div>` : vazio) + `
       <div style="margin-top:14px">
-        <div class="rotulo-resposta">✍️ ${casal.nome ? "Resposta de " + esc(casal.nome) + " (você)" : "Minha resposta"}</div>
-        <textarea class="anotacao" id="anotacao" placeholder="Escreva aqui sua anotação sobre a pergunta de hoje...">${esc(dia.anotacao)}</textarea>
-        <div class="salvo-aviso" id="salvo-aviso"></div>
+        <div class="rotulo-resposta">✍️ Resposta de ${esc(meuNome())} (você)</div>
+        <textarea class="anotacao" id="anotacao" placeholder="Escreva aqui sua anotação sobre a pergunta de hoje... (pode editar quando quiser)">${esc(dia.anotacao)}</textarea>
+        <div class="linha-resposta">
+          <div class="salvo-aviso" id="salvo-aviso"></div>
+          ${dia.anotacao ? `<button class="btn-apagar-resposta" onclick="apagarResposta(${num})">🗑️ Apagar resposta</button>` : ""}
+        </div>
         <div id="secao-parceiro">${htmlParceiro(num)}</div>
       </div>`);
 
@@ -241,7 +401,7 @@ function telaDia(num) {
     </main>`;
   window.scrollTo(0, 0);
 
-  // Salva a anotação automaticamente enquanto digita (e sincroniza com o casal)
+  // Salva a anotação automaticamente enquanto digita (no aparelho e na conta)
   const anotacao = document.getElementById("anotacao");
   const aviso = document.getElementById("salvo-aviso");
   let timer;
@@ -250,11 +410,6 @@ function telaDia(num) {
     timer = setTimeout(() => {
       atualizarDia(num, { anotacao: anotacao.value });
       aviso.textContent = "✓ Anotação salva";
-      if (casal.codigo) {
-        empurrarMinhasRespostas().then(ok => {
-          if (ok && document.getElementById("salvo-aviso")) aviso.textContent = "✓ Anotação salva e sincronizada";
-        });
-      }
       setTimeout(() => { if (document.getElementById("salvo-aviso")) aviso.textContent = ""; }, 2500);
     }, 500);
   });
@@ -270,7 +425,7 @@ function telaDia(num) {
   }
 }
 
-// ===== Tela: modo casal =====
+// ===== Tela: casal e conta =====
 function telaCasal() {
   const conectado = !!casal.codigo;
   const nomes = Object.keys(casal.cache || {});
@@ -278,30 +433,44 @@ function telaCasal() {
   app.innerHTML = `
     <header>
       <button class="voltar" onclick="location.hash='#/'">← Voltar</button>
-      <h1 class="dia-header-titulo">💑 Modo casal</h1>
+      <h1 class="dia-header-titulo">💑 Casal e conta</h1>
       <div class="subtitulo">Leiam juntos e vejam as respostas um do outro</div>
     </header>
     <main>
       <div class="bloco">
-        <div class="bloco-rotulo">👤 Seu nome</div>
-        <input class="campo-editar linha-unica" id="casal-nome" value="${esc(casal.nome)}" placeholder="Ex.: Arthur">
-        <div class="bloco-vazio" style="margin-top:8px">Cada um usa o próprio nome, um em cada celular.</div>
+        <div class="bloco-rotulo">👤 Sua conta</div>
+        <div class="conta-linha">
+          ${usuario.photoURL ? `<img class="foto-perfil" src="${esc(usuario.photoURL)}" alt="" referrerpolicy="no-referrer">` : ""}
+          <div>
+            <div class="bloco-texto">${esc(usuario.displayName || "")}</div>
+            <div class="etiquetas">${esc(usuario.email || "")}</div>
+          </div>
+        </div>
+        <div class="editar-acoes">
+          <button class="btn-cancelar" onclick="sairDaConta()">Sair da conta</button>
+        </div>
       </div>
       ${conectado ? `
       <div class="bloco">
         <div class="bloco-rotulo">🔑 Código do casal</div>
         <div class="codigo-caixa">${esc(casal.codigo)}</div>
         <div class="editar-acoes">
-          <button class="btn-cancelar" onclick="copiarCodigo()">📋 Copiar</button>
-          <button class="btn-salvar" onclick="salvarNomeCasal()">Salvar nome</button>
+          <button class="btn-salvar" onclick="copiarCodigo()">📋 Copiar código</button>
         </div>
-        <div class="bloco-vazio" style="margin-top:10px">Envie este código para a outra pessoa (WhatsApp, por exemplo). No celular dela, basta abrir 💑 e colar em "Já tenho um código". Guarde o código: ele é a chave de vocês dois.</div>
+        <div class="bloco-vazio" style="margin-top:10px">Envie este código para a outra pessoa. No aparelho dela, é só entrar com a conta Google dela, abrir 💑 e colar em "Já tenho um código".</div>
       </div>
       <div class="bloco">
         <div class="bloco-rotulo">❤️ Conectados</div>
-        <div class="bloco-texto">❤️ ${esc(casal.nome)} (você)</div>
+        <div class="conectado-linha"><span class="bloco-texto">❤️ ${esc(meuNome())} (você)</span></div>
         ${nomes.length
-          ? nomes.map(n => `<div class="bloco-texto">❤️ ${esc(n)}</div>`).join("")
+          ? nomes.map(n => {
+              const uid = (casal.cache[n] || {}).uid || "";
+              const podeRemover = casal.dono === usuario.uid && uid;
+              return `<div class="conectado-linha">
+                <span class="bloco-texto">❤️ ${esc(n)}</span>
+                ${podeRemover ? `<button class="btn-remover" onclick="removerDoCasal('${esc(uid)}')">✕ remover</button>` : ""}
+              </div>`;
+            }).join("")
           : '<div class="bloco-vazio">A outra pessoa ainda não entrou com o código.</div>'}
         <div class="editar-acoes">
           <button class="btn-cancelar" onclick="desconectarCasal()">Desativar modo casal</button>
@@ -309,9 +478,7 @@ function telaCasal() {
       </div>` : `
       <div class="bloco">
         <div class="bloco-rotulo">✨ Criar um código novo</div>
-        <div class="bloco-vazio">Cole aqui o link do seu banco gratuito do Firebase (o passo a passo de como criar está no LEIA-ME do projeto). Depois é só criar o código e enviar para a outra pessoa.</div>
-        <input class="campo-editar linha-unica" id="casal-fb-url" style="margin-top:10px"
-          value="${esc(casal.urlBanco || "")}" placeholder="https://seu-projeto-default-rtdb.firebaseio.com">
+        <div class="bloco-vazio">Crie o código do casal e envie para a outra pessoa colar no app dela.</div>
         <div class="editar-acoes">
           <button class="btn-salvar" id="btn-criar" onclick="criarCodigoCasal()">💑 Criar código do casal</button>
         </div>
@@ -338,78 +505,46 @@ telaCasal._atualizar = function () {
   window.puxarRespostas = puxar;
 };
 
-// Aceita a URL do banco com ou sem barra ou ".json" no final e valida o formato
-function normalizarUrlBanco(url) {
-  let u = url.trim().replace(/\.json$/, "").replace(/\/+$/, "");
-  if (!/^https:\/\/[a-z0-9.-]+\.(firebaseio\.com|firebasedatabase\.app)$/i.test(u)) return null;
-  return u;
-}
-
 async function criarCodigoCasal() {
-  const nome = document.getElementById("casal-nome").value.trim();
-  if (!nome) { alert("Digite seu nome primeiro 🙂"); return; }
-  const url = normalizarUrlBanco(document.getElementById("casal-fb-url").value);
-  if (!url) { alert("Cole o link do banco do Firebase (parecido com https://seu-projeto-default-rtdb.firebaseio.com)."); return; }
   const btn = document.getElementById("btn-criar");
   btn.disabled = true;
   btn.textContent = "Criando…";
-  const aleatorio = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
-  const codigo = `${url}/casais/${aleatorio}`;
-  const anterior = { nome: casal.nome, codigo: casal.codigo };
-  casal.nome = nome;
+  const codigo = Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 8);
   casal.codigo = codigo;
-  casal.urlBanco = url;
   casal.cache = {};
-  const funcionou = await empurrarMinhasRespostas();
+  let funcionou = await enviarParaNuvem();
   if (funcionou) {
+    try {
+      await nuvem("PUT", `casais/${codigo}/dono`, usuario.uid);
+      casal.dono = usuario.uid;
+    } catch {}
     salvarCasal();
     telaCasal();
   } else {
-    casal.nome = anterior.nome;
-    casal.codigo = anterior.codigo;
-    alert("Não consegui gravar no banco. Confira se o link está certo, se as Regras foram publicadas (veja o LEIA-ME) e se há internet.");
+    casal.codigo = "";
+    alert("Não consegui criar o código agora. Verifique a internet e tente de novo.");
     btn.disabled = false;
     btn.textContent = "💑 Criar código do casal";
   }
 }
 
 async function conectarCodigoCasal() {
-  const nome = document.getElementById("casal-nome").value.trim();
-  const codigo = document.getElementById("casal-codigo-input").value.trim().replace(/\/+$/, "");
-  if (!nome) { alert("Digite seu nome primeiro 🙂"); return; }
+  let codigo = document.getElementById("casal-codigo-input").value.trim();
+  if (codigo.includes("/casais/")) codigo = codigo.split("/casais/")[1];
+  codigo = codigo.replace(/[^a-z0-9]/gi, "");
   if (!codigo) { alert("Cole o código que você recebeu."); return; }
-  if (!/^https:\/\/.+\/casais\/[a-z0-9]+$/i.test(codigo)) {
-    alert("Esse código não parece completo. Peça para a outra pessoa copiar o código inteiro na tela 💑 dela.");
-    return;
-  }
   try {
-    const r = await fetch(`${codigo}/pessoas.json`);
-    if (!r.ok) throw new Error();
-    casal.nome = nome;
+    const pessoas = await nuvem("GET", `casais/${codigo}/pessoas`);
+    if (!pessoas) throw new Error();
     casal.codigo = codigo;
     casal.cache = {};
     salvarCasal();
-    await empurrarMinhasRespostas();
+    await enviarParaNuvem();
     await puxarRespostas();
     telaCasal._atualizar();
   } catch {
-    alert("Código inválido ou sem internet. Confira o código e tente de novo.");
+    alert("Código não encontrado. Confira com quem te enviou (e a internet) e tente de novo.");
   }
-}
-
-async function salvarNomeCasal() {
-  const novo = document.getElementById("casal-nome").value.trim();
-  if (!novo) { alert("O nome não pode ficar vazio 🙂"); return; }
-  if (novo !== casal.nome) {
-    // Remove a chave antiga do cofre para não aparecer como uma "pessoa fantasma"
-    if (casal.codigo && casal.nome) {
-      try { await fetch(`${casal.codigo}/pessoas/${chavePessoa(casal.nome)}.json`, { method: "DELETE" }); } catch {}
-    }
-    casal.nome = novo;
-    salvarCasal();
-    await empurrarMinhasRespostas();
-  }
-  alert("Nome salvo!");
 }
 
 function copiarCodigo() {
@@ -424,19 +559,44 @@ function copiarCodigo() {
   }
 }
 
-function desconectarCasal() {
-  if (!confirm("Desativar o modo casal neste celular? Suas anotações continuam salvas aqui.")) return;
+// Remove outra pessoa do grupo (só o dono do código consegue)
+async function removerDoCasal(uid) {
+  const nome = Object.keys(casal.cache).find(n => (casal.cache[n] || {}).uid === uid) || "essa pessoa";
+  if (!confirm(`Remover ${nome} do grupo? Ela deixará de ver e enviar respostas neste código. As anotações da conta dela não são apagadas.`)) return;
+  try {
+    // Registros da versão antiga (p_...) não têm conta: basta apagar
+    if (!uid.startsWith("p_")) {
+      await nuvem("PUT", `casais/${casal.codigo}/removidos/${uid}`, true);
+    }
+    await nuvem("DELETE", `casais/${casal.codigo}/pessoas/${uid}`);
+    await puxarRespostas();
+    telaCasal._atualizar();
+  } catch {
+    alert("Não consegui remover agora. Verifique a internet e tente de novo.");
+  }
+}
+
+async function desconectarCasal() {
+  if (!confirm("Desativar o modo casal? Suas respostas continuam salvas na sua conta.")) return;
+  try { await nuvem("DELETE", `casais/${casal.codigo}/pessoas/${usuario.uid}`); } catch {}
   casal.codigo = "";
   casal.cache = {};
   salvarCasal();
+  enviarParaNuvem();
   telaCasal();
 }
 
 // ===== Ações =====
+// Apaga a resposta do dia (no aparelho, na conta e na tela da outra pessoa)
+function apagarResposta(num) {
+  if (!confirm("Apagar sua resposta deste dia?")) return;
+  atualizarDia(num, { anotacao: "" });
+  telaDia(num);
+}
+
 function alternarConcluido(num) {
   const dia = dadosDoDia(num);
   atualizarDia(num, { concluido: !dia.concluido });
-  if (casal.codigo) empurrarMinhasRespostas();
   telaDia(num);
 }
 

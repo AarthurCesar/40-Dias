@@ -107,6 +107,11 @@
     }
     textarea.anotacao:focus { outline: 2px solid var(--roxo); border-color: transparent; }
     .salvo-aviso { font-size: .75rem; color: var(--verde); font-family: system-ui, sans-serif; margin-top: 6px; min-height: 1em; }
+    .linha-resposta { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .btn-apagar-resposta {
+      background: none; border: none; color: #b3374a; font-size: .78rem;
+      font-family: system-ui, sans-serif; padding: 6px 0; flex-shrink: 0;
+    }
 
     .btn-concluir {
       width: 100%; padding: 16px; border: none; border-radius: 14px;
@@ -122,6 +127,21 @@
       padding: 10px 16px; font-size: .9rem; font-family: system-ui, sans-serif; color: var(--roxo);
     }
     .nav-dias button:disabled { opacity: .35; }
+
+    /* ===== Login ===== */
+    .tela-login { text-align: center; padding: 30px 20px; }
+    .tela-login .emblema { font-size: 3rem; margin-bottom: 12px; }
+    .tela-login p { line-height: 1.6; margin-bottom: 20px; }
+    .btn-google {
+      width: 100%; padding: 15px; border-radius: 14px; border: 1px solid var(--borda);
+      background: #fff; color: var(--texto); font-family: system-ui, sans-serif;
+      font-size: 1rem; font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,.08);
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+    }
+    .btn-google:disabled { opacity: .6; }
+    .foto-perfil { width: 46px; height: 46px; border-radius: 50%; flex-shrink: 0; }
+    .conta-linha { display: flex; align-items: center; gap: 12px; }
+    .tela-carregando { text-align: center; padding: 80px 20px; color: var(--texto-suave); font-family: system-ui, sans-serif; }
 
     /* ===== Modo casal ===== */
     .btn-casal-header {
@@ -154,6 +174,15 @@
       color: var(--roxo-escuro); user-select: all;
     }
     input.campo-editar { display: block; }
+    .conectado-linha {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 3px 0;
+    }
+    .btn-remover {
+      background: #fdeef0; border: 1px solid #f3c9cf; color: #b3374a;
+      border-radius: 9px; padding: 6px 10px; font-size: .78rem;
+      font-family: system-ui, sans-serif; flex-shrink: 0;
+    }
 
     /* ===== Edição ===== */
     .btn-editar {
@@ -173,6 +202,9 @@
 </head>
 <body>
   <div id="app"></div>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="firebase-config.js"></script>
   <script src="days.js"></script>
   <script src="app.js"></script>
   <script>
