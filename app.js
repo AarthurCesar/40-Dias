@@ -299,9 +299,10 @@ function telaCasal() {
       </div>
       <div class="bloco">
         <div class="bloco-rotulo">❤️ Conectados</div>
+        <div class="bloco-texto">❤️ ${esc(casal.nome)} (você)</div>
         ${nomes.length
           ? nomes.map(n => `<div class="bloco-texto">❤️ ${esc(n)}</div>`).join("")
-          : '<div class="bloco-vazio">Ninguém entrou com o código ainda.</div>'}
+          : '<div class="bloco-vazio">A outra pessoa ainda não entrou com o código.</div>'}
         <div class="editar-acoes">
           <button class="btn-cancelar" onclick="desconectarCasal()">Desativar modo casal</button>
         </div>
