@@ -1,5 +1,5 @@
 // Service worker: deixa o app funcionar offline depois da primeira visita
-const CACHE = "uvcp-v1";
+const CACHE = "uvcp-v2";
 const ARQUIVOS = [
   "./",
   "./index.html",

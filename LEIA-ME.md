@@ -50,6 +50,39 @@ Um PWA precisa estar num endereço **https** para ser instalado. O jeito mais f�
 2. Em *Settings → Pages*, ative o GitHub Pages na branch principal
 3. Abra o link gerado no Chrome do celular e instale como acima
 
+## 💑 Modo casal (ver as respostas um do outro)
+
+O app tem um modo casal: cada um responde no seu celular e a resposta do outro aparece logo abaixo da sua, na pergunta de cada dia. A sincronização usa o **Firebase** (serviço gratuito do Google — o plano usado não pede cartão de crédito).
+
+### Configuração (uma única vez, feita por um dos dois)
+
+1. Acesse https://console.firebase.google.com e entre com sua conta Google
+2. Clique em **Criar projeto** (ou "Adicionar projeto"), dê um nome (ex.: `quarenta-dias`), pode **desativar o Google Analytics**, e conclua
+3. No menu lateral, abra **Criação → Realtime Database** e clique em **Criar banco de dados**
+   - Local: pode deixar o padrão (Estados Unidos)
+   - Regras de segurança: escolha **Iniciar no modo de teste**
+4. Abra a aba **Regras**, apague o que estiver lá, cole o texto abaixo e clique em **Publicar** (isso evita que o banco trave após 30 dias):
+
+```json
+{
+  "rules": {
+    "casais": {
+      "$codigo": { ".read": true, ".write": true }
+    }
+  }
+}
+```
+
+5. Volte na aba **Dados** e copie o endereço que aparece no topo (algo como `https://quarenta-dias-default-rtdb.firebaseio.com`)
+
+### No app
+
+1. **Quem criou o banco**: toque em 💑 → digite seu nome → cole o endereço do banco → **Criar código do casal** → toque em **Copiar** e envie o código para a outra pessoa (WhatsApp)
+2. **A outra pessoa**: toque em 💑 → digite o nome → cole o código em **"Já tenho um código"** → **Conectar**
+3. Pronto! As respostas e o progresso passam a aparecer nos dois celulares
+
+O código do casal é a "chave" de vocês: quem tiver o código consegue ler as respostas, então só compartilhem entre si. As anotações também ficam sempre salvas no próprio celular — sem internet, o app continua funcionando e sincroniza depois.
+
 ## Arquivos do projeto
 
 | Arquivo | O que é |
