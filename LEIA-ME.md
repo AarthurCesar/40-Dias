@@ -18,8 +18,8 @@ Os 40 dias já vêm preenchidos com **reflexões e perguntas originais**, escrit
 
 Se você quiser usar o texto idêntico ao do seu exemplar do livro, é só substituir:
 
-1. **Pelo próprio app** (mais fácil): abra o dia, toque no ícone **✏️** ao lado de cada seção, copie o trecho do seu livro e toque em **Salvar**.
-2. **Pelo arquivo [days.js](days.js)**: edite os campos `reflexao`, `versiculo`, `referencia` e `pergunta` de cada dia antes de publicar. O que for alterado no arquivo vale para qualquer celular; o que for alterado no app fica só naquele aparelho.
+1. **Pelo próprio app** (mais fácil): abra o dia, toque no ícone **✏️** ao lado de cada seção, copie o trecho do seu livro e toque em **Salvar**. No **modo casal**, a correção feita por um aparece automaticamente para o outro — basta uma pessoa corrigir (vale sempre a edição mais recente).
+2. **Pelo arquivo [days.js](days.js)**: edite os campos `reflexao`, `versiculo`, `referencia` e `pergunta` de cada dia antes de publicar. O que for alterado no arquivo vale para qualquer celular.
 
 ## Como testar no computador
 

@@ -17,7 +17,8 @@ function carregarJSON(chave, padrao) {
   }
 }
 const estado = carregarJSON(CHAVE, { dias: {} });
-const casal = carregarJSON(CASAL_CHAVE, { nome: "", codigo: "", cache: {} });
+const casal = carregarJSON(CASAL_CHAVE, { nome: "", codigo: "", cache: {}, meuConteudo: {} });
+if (!casal.meuConteudo) casal.meuConteudo = {}; // dados salvos por versões antigas
 
 // Migração de versões antigas: o código era uma URL completa; agora é só a parte final
 if (casal.codigo && casal.codigo.includes("/casais/")) {
@@ -31,15 +32,52 @@ if (casal.codigo && casal.codigo.includes("/casais/")) {
 function salvarEstado() { localStorage.setItem(CHAVE, JSON.stringify(estado)); }
 function salvarCasal() { localStorage.setItem(CASAL_CHAVE, JSON.stringify(casal)); }
 
+// Campos do conteúdo do dia que, no modo casal, são compartilhados entre todos
+const CAMPOS_CONTEUDO = ["titulo", "reflexao", "versiculo", "referencia", "pergunta"];
+
+// No modo casal, junta as edições de conteúdo de todos: a mais recente vence
+function conteudoCompartilhado(num) {
+  if (!casal.codigo) return {};
+  const fontes = [casal.meuConteudo || {}];
+  for (const n in casal.cache || {}) fontes.push((casal.cache[n] && casal.cache[n].conteudo) || {});
+  const melhor = {};
+  for (const fonte of fontes) {
+    const dia = fonte[num];
+    if (!dia) continue;
+    for (const campo of CAMPOS_CONTEUDO) {
+      const e = dia[campo];
+      if (e && typeof e === "object" && "v" in e && (!melhor[campo] || (e.t || 0) > (melhor[campo].t || 0))) {
+        melhor[campo] = e;
+      }
+    }
+  }
+  const res = {};
+  for (const campo in melhor) res[campo] = melhor[campo].v;
+  return res;
+}
+
 // Dados de um dia = padrão do days.js + o que o usuário preencheu/editou
+// + (no modo casal) a edição de conteúdo mais recente feita por qualquer um dos dois
 function dadosDoDia(num) {
   const padrao = DAYS.find(d => d.dia === num);
   const salvo = estado.dias[num] || {};
-  return { ...padrao, ...salvo };
+  return { ...padrao, ...salvo, ...conteudoCompartilhado(num) };
 }
 function atualizarDia(num, mudancas) {
   estado.dias[num] = { ...(estado.dias[num] || {}), ...mudancas, t: Date.now() };
   salvarEstado();
+  if (casal.codigo) {
+    const agora = Date.now();
+    let mudouConteudo = false;
+    for (const campo of CAMPOS_CONTEUDO) {
+      if (campo in mudancas) {
+        casal.meuConteudo[num] = casal.meuConteudo[num] || {};
+        casal.meuConteudo[num][campo] = { v: mudancas[campo], t: agora };
+        mudouConteudo = true;
+      }
+    }
+    if (mudouConteudo) salvarCasal();
+  }
   agendarEnvioNuvem();
 }
 
@@ -88,6 +126,22 @@ function mesclarDias(daNuvem, doLocal) {
   return res;
 }
 
+// Junta minhas edições de conteúdo da nuvem com as do aparelho, campo a campo
+function mesclarConteudo(daNuvem, doLocal) {
+  const res = {};
+  for (const fonte of [daNuvem || {}, doLocal || {}]) {
+    for (const dia in fonte) {
+      if (!fonte[dia]) continue;
+      res[dia] = res[dia] || {};
+      for (const campo in fonte[dia]) {
+        const e = fonte[dia][campo];
+        if (e && (!res[dia][campo] || (e.t || 0) >= (res[dia][campo].t || 0))) res[dia][campo] = e;
+      }
+    }
+  }
+  return res;
+}
+
 let timerNuvem;
 function agendarEnvioNuvem() {
   clearTimeout(timerNuvem);
@@ -113,7 +167,8 @@ async function enviarParaNuvem() {
       await nuvem("PUT", `casais/${casal.codigo}/pessoas/${usuario.uid}`, {
         nome: meuNome(),
         foto: usuario.photoURL || "",
-        dias
+        dias,
+        conteudo: casal.meuConteudo || {}
       });
     }
     return true;
@@ -130,9 +185,13 @@ async function puxarRespostas() {
     const pessoas = grupo.pessoas || {};
     const novoCache = {};
     for (const ch in pessoas) {
-      if (ch === usuario.uid) continue;
+      if (ch === usuario.uid) {
+        // restaura minhas edições de conteúdo num aparelho novo
+        casal.meuConteudo = mesclarConteudo(pessoas[ch] && pessoas[ch].conteudo, casal.meuConteudo);
+        continue;
+      }
       const d = pessoas[ch];
-      if (d && d.nome) novoCache[d.nome] = { foto: d.foto || "", dias: normalizarDias(d.dias), uid: ch };
+      if (d && d.nome) novoCache[d.nome] = { foto: d.foto || "", dias: normalizarDias(d.dias), conteudo: d.conteudo || {}, uid: ch };
     }
     casal.cache = novoCache;
     casal.dono = grupo.dono || "";
@@ -150,6 +209,7 @@ async function puxarRespostas() {
     if (e && (e.status === 401 || e.status === 403)) {
       casal.codigo = "";
       casal.cache = {};
+      casal.meuConteudo = {};
       casal.dono = "";
       salvarCasal();
       enviarParaNuvem();
@@ -219,6 +279,8 @@ function sairDaConta() {
 function rota() {
   if (!autenticou) return telaCarregando();
   if (!usuario) return telaLogin();
+  // Sair do dia desliga o modo de edição
+  if (edicaoDia !== null && location.hash !== `#/dia/${edicaoDia}`) edicaoDia = null;
   if (location.hash === "#/casal") return telaCasal();
   const m = location.hash.match(/^#\/dia\/(\d+)$/);
   if (m) {
@@ -348,29 +410,44 @@ function htmlParceiro(num) {
   }).join("");
 }
 
+// Dia com o modo de edição ligado (null = nenhum): mostra os ✏️ de cada seção
+let edicaoDia = null;
+function alternarEdicao(num) {
+  edicaoDia = edicaoDia === num ? null : num;
+  telaDia(num);
+}
+
+// HTML do texto de um campo do conteúdo (usado ao montar a tela e ao sincronizar)
+function htmlConteudoCampo(dia, campo) {
+  const vazio = `<div class="bloco-vazio">Ainda não preenchido. Toque no ✏️ no topo da tela e copie este trecho do seu livro.</div>`;
+  if (campo === "versiculo") {
+    return dia.versiculo
+      ? `<div class="versiculo-texto">“${esc(dia.versiculo)}”<span class="versiculo-ref">${esc(dia.referencia)}</span></div>`
+      : vazio;
+  }
+  return dia[campo] ? `<div class="bloco-texto">${esc(dia[campo])}</div>` : vazio;
+}
+
 function telaDia(num) {
   const dia = dadosDoDia(num);
+  const editando = edicaoDia === num;
 
   const bloco = (campo, rotulo, icone, conteudoHtml) => `
     <div class="bloco" id="bloco-${campo}">
       <div class="bloco-rotulo">${icone} ${rotulo}
-        <button class="btn-editar" title="Editar" onclick="editarCampo(${num}, '${campo}')">✏️</button>
+        ${editando ? `<button class="btn-editar" title="Editar" onclick="editarCampo(${num}, '${campo}')">✏️</button>` : ""}
       </div>
       ${conteudoHtml}
     </div>`;
 
-  const vazio = `<div class="bloco-vazio">Ainda não preenchido. Toque em ✏️ e copie este trecho do seu livro.</div>`;
-
   const blocoReflexao = bloco("reflexao", "Um ponto para reflexão", "💭",
-    dia.reflexao ? `<div class="bloco-texto">${esc(dia.reflexao)}</div>` : vazio);
+    `<div id="conteudo-reflexao">${htmlConteudoCampo(dia, "reflexao")}</div>`);
 
   const blocoVersiculo = bloco("versiculo", "Versículo para memorizar", "📖",
-    dia.versiculo
-      ? `<div class="versiculo-texto">“${esc(dia.versiculo)}”<span class="versiculo-ref">${esc(dia.referencia)}</span></div>`
-      : vazio);
+    `<div id="conteudo-versiculo">${htmlConteudoCampo(dia, "versiculo")}</div>`);
 
   const blocoPergunta = bloco("pergunta", "Uma pergunta para meditar", "🤔",
-    (dia.pergunta ? `<div class="bloco-texto">${esc(dia.pergunta)}</div>` : vazio) + `
+    `<div id="conteudo-pergunta">${htmlConteudoCampo(dia, "pergunta")}</div>` + `
       <div style="margin-top:14px">
         <div class="rotulo-resposta">✍️ Resposta de ${esc(meuNome())} (você)</div>
         <textarea class="anotacao" id="anotacao" placeholder="Escreva aqui sua anotação sobre a pergunta de hoje... (pode editar quando quiser)">${esc(dia.anotacao)}</textarea>
@@ -383,9 +460,16 @@ function telaDia(num) {
 
   app.innerHTML = `
     <header>
-      <button class="voltar" onclick="location.hash='#/'">← Todos os dias</button>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px">
+        <button class="voltar" onclick="location.hash='#/'">← Todos os dias</button>
+        <button class="btn-casal-header ${editando ? "ativo" : ""}" title="${editando ? "Concluir edição" : "Editar o conteúdo deste dia"}" onclick="alternarEdicao(${num})">${editando ? "✓" : "✏️"}</button>
+      </div>
       <div class="dia-header-secao">Dia ${num} · ${esc(dia.secao)}</div>
-      <h1 class="dia-header-titulo">${esc(dia.titulo)}</h1>
+      <div id="bloco-titulo">
+        <h1 class="dia-header-titulo"><span id="texto-titulo">${esc(dia.titulo)}</span>
+          ${editando ? `<button class="btn-editar" title="Editar título" onclick="editarCampo(${num}, 'titulo')">✏️</button>` : ""}
+        </h1>
+      </div>
     </header>
     <main>
       ${blocoReflexao}
@@ -417,10 +501,18 @@ function telaDia(num) {
   // Busca a resposta da outra pessoa em segundo plano
   if (casal.codigo) {
     puxarRespostas().then(() => {
-      if (location.hash === `#/dia/${num}`) {
-        const s = document.getElementById("secao-parceiro");
-        if (s) s.innerHTML = htmlParceiro(num);
+      if (location.hash !== `#/dia/${num}`) return;
+      const s = document.getElementById("secao-parceiro");
+      if (s) s.innerHTML = htmlParceiro(num);
+      // Se a outra pessoa editou o conteúdo do dia, mostra a versão mais recente
+      // (os blocos em edição neste momento não existem na tela e ficam intactos)
+      const atual = dadosDoDia(num);
+      for (const campo of ["reflexao", "versiculo", "pergunta"]) {
+        const el = document.getElementById(`conteudo-${campo}`);
+        if (el) el.innerHTML = htmlConteudoCampo(atual, campo);
       }
+      const tituloEl = document.getElementById("texto-titulo");
+      if (tituloEl) tituloEl.textContent = atual.titulo;
     });
   }
 }
@@ -512,6 +604,7 @@ async function criarCodigoCasal() {
   const codigo = Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 8);
   casal.codigo = codigo;
   casal.cache = {};
+  casal.meuConteudo = {};
   let funcionou = await enviarParaNuvem();
   if (funcionou) {
     try {
@@ -538,6 +631,7 @@ async function conectarCodigoCasal() {
     if (!pessoas) throw new Error();
     casal.codigo = codigo;
     casal.cache = {};
+    casal.meuConteudo = {};
     salvarCasal();
     await enviarParaNuvem();
     await puxarRespostas();
@@ -581,6 +675,7 @@ async function desconectarCasal() {
   try { await nuvem("DELETE", `casais/${casal.codigo}/pessoas/${usuario.uid}`); } catch {}
   casal.codigo = "";
   casal.cache = {};
+  casal.meuConteudo = {};
   salvarCasal();
   enviarParaNuvem();
   telaCasal();
@@ -604,7 +699,7 @@ function alternarConcluido(num) {
 function editarCampo(num, campo) {
   const dia = dadosDoDia(num);
   const blocoEl = document.getElementById(`bloco-${campo}`);
-  const rotulos = { reflexao: "Um ponto para reflexão", versiculo: "Versículo para memorizar", pergunta: "Uma pergunta para meditar" };
+  const rotulos = { titulo: "Título do dia", reflexao: "Um ponto para reflexão", versiculo: "Versículo para memorizar", pergunta: "Uma pergunta para meditar" };
 
   const extraReferencia = campo === "versiculo" ? `
     <textarea class="campo-editar linha-unica" id="editar-referencia"
@@ -612,7 +707,7 @@ function editarCampo(num, campo) {
 
   blocoEl.innerHTML = `
     <div class="bloco-rotulo">✏️ Editando: ${rotulos[campo]}</div>
-    <textarea class="campo-editar" id="editar-texto" placeholder="Copie aqui o texto do seu livro">${esc(dia[campo])}</textarea>
+    <textarea class="campo-editar ${campo === "titulo" ? "linha-unica" : ""}" id="editar-texto" placeholder="Copie aqui o texto do seu livro">${esc(dia[campo])}</textarea>
     ${extraReferencia}
     <div class="editar-acoes">
       <button class="btn-cancelar" onclick="telaDia(${num})">Cancelar</button>
@@ -623,6 +718,10 @@ function editarCampo(num, campo) {
 
 function salvarCampo(num, campo) {
   const mudancas = { [campo]: document.getElementById("editar-texto").value.trim() };
+  // Título apagado volta a ser o padrão do days.js (a tela precisa de um título)
+  if (campo === "titulo" && !mudancas.titulo) {
+    mudancas.titulo = (DAYS.find(d => d.dia === num) || {}).titulo || "";
+  }
   if (campo === "versiculo") {
     mudancas.referencia = document.getElementById("editar-referencia").value.trim();
   }
